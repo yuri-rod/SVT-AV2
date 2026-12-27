@@ -370,6 +370,7 @@ static void enc_channel_step(EncChannel* c, EncApp* enc_app, EncContext* enc_con
         ungetc(next_c, app_cfg->input_files[0]);
     }
 
+    const bool draining = c->exit_cond_input == APP_ExitConditionFinished;
     process_input_buffer(c);
     // After an input error (with several views: a time instant sent in part, or an end of stream the encoder refused)
     // the encoder may never end the stream, so the channel stops without waiting for its output
@@ -377,12 +378,21 @@ static void enc_channel_step(EncChannel* c, EncApp* enc_app, EncContext* enc_con
         // The encoder outputs one recon picture per view of a time instant: up to num_views of them are written per
         // step (one with a single view), so that its recon queue does not fill up while all the views are sent in each
         // step
+        bool recon_progress = false;
         for (uint32_t view = 0; view < app_cfg->config.num_views; ++view) {
             if (!process_output_recon_buffer(c)) {
                 break;
             }
+            recon_progress = true;
         }
+        const int32_t              frames = enc_context->total_frames;
+        const AppExitConditionType output = c->exit_cond_output;
         process_output_stream_buffer(c, enc_app, &enc_context->total_frames);
+        if (draining && c->exit_cond_recon == APP_ExitConditionNone && !recon_progress &&
+            frames == enc_context->total_frames && output == c->exit_cond_output &&
+            app_cfg->config.level_of_parallelism != 1) {
+            app_svt_av2_sleep(1);
+        }
     }
 
     if (((c->exit_cond_recon == APP_ExitConditionFinished || !app_cfg->recon_files[0]) &&
